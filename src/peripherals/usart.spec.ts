@@ -40,6 +40,29 @@ const UCSZ1 = 4;
 const UCSZ2 = 4;
 
 describe('USART', () => {
+  it('should preserve RXC when writing UCSRB with RXEN set', () => {
+    const cpu = new CPU(new Uint16Array(1024));
+    const usart = new AVRUSART(cpu, usart0Config, FREQ_16MHZ);
+    cpu.writeData(UCSR0B, RXEN);
+    usart.writeByte(0x42, true);
+    expect(cpu.data[UCSR0A] & RXC).toBe(RXC);
+    cpu.writeData(UCSR0B, RXEN | UDRIE);
+    expect(cpu.data[UCSR0A] & RXC).toBe(RXC);
+    expect(cpu.readData(UDR0)).toBe(0x42);
+    expect(cpu.data[UCSR0A] & RXC).toBe(0);
+  });
+
+  it('should flush received data when disabling the receiver', () => {
+    const cpu = new CPU(new Uint16Array(1024));
+    const usart = new AVRUSART(cpu, usart0Config, FREQ_16MHZ);
+    cpu.writeData(UCSR0B, RXEN);
+    usart.writeByte(0x42, true);
+    cpu.writeData(UCSR0B, 0);
+    expect(cpu.data[UCSR0A] & RXC).toBe(0);
+    cpu.writeData(UCSR0B, RXEN);
+    expect(cpu.data[UCSR0A] & RXC).toBe(0);
+  });
+
   it('should correctly calculate the baudRate from UBRR', () => {
     const cpu = new CPU(new Uint16Array(1024));
     const usart = new AVRUSART(cpu, usart0Config, FREQ_11_0529MHZ);
