@@ -213,6 +213,7 @@ export class AVRIOPort {
   readonly externalClockListeners: (ExternalClockListener | null)[] = [];
 
   private readonly externalInts: (AVRInterruptConfig | null)[];
+  private readonly interrupts: AVRInterruptConfig[];
   private readonly PCINT: AVRInterruptConfig | null;
   private listeners: GPIOListener[] = [];
   private pinValue: u8 = 0;
@@ -288,27 +289,11 @@ export class AVRIOPort {
           enableMask: 1 << pinChange.PCIE,
         }
       : null;
+    this.interrupts = [...this.externalInts, this.PCINT].filter((interrupt) => interrupt !== null);
     if (pinChange) {
-      const { PCIFR, PCMSK } = pinChange;
-      cpu.writeHooks[PCIFR] = (value) => {
-        for (const gpio of this.cpu.gpioPorts) {
-          const { PCINT } = gpio;
-          if (PCINT) {
-            cpu.clearInterruptByFlag(PCINT, value);
-          }
-        }
-        return true;
-      };
-      cpu.writeHooks[PCMSK] = (value) => {
-        cpu.data[PCMSK] = value;
-        for (const gpio of this.cpu.gpioPorts) {
-          const { PCINT } = gpio;
-          if (PCINT) {
-            cpu.updateInterruptEnable(PCINT, value);
-          }
-        }
-        return true;
-      };
+      // Some devices (e.g. ATtiny85) share these registers with external interrupts.
+      this.attachInterruptHook(pinChange.PCICR, 'mask');
+      this.attachInterruptHook(pinChange.PCIFR, 'flag');
     }
   }
 
@@ -456,12 +441,16 @@ export class AVRIOPort {
         cpu.data[register] = value;
       }
       for (const gpio of cpu.gpioPorts) {
-        for (const external of gpio.externalInts) {
-          if (external && registerType === 'mask') {
-            cpu.updateInterruptEnable(external, value);
+        for (const interrupt of gpio.interrupts) {
+          if (registerType === 'mask' && interrupt.enableRegister === register) {
+            cpu.updateInterruptEnable(interrupt, value);
           }
-          if (external && !external.constant && registerType === 'flag') {
-            cpu.clearInterruptByFlag(external, value);
+          if (
+            registerType === 'flag' &&
+            interrupt.flagRegister === register &&
+            !interrupt.constant
+          ) {
+            cpu.clearInterruptByFlag(interrupt, value);
           }
         }
 
