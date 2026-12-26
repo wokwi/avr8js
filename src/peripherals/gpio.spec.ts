@@ -313,7 +313,78 @@ describe('GPIO', () => {
     });
   });
 
+  describe('ATtiny85 shared interrupt registers', () => {
+    const GIMSK = 0x5b;
+    const GIFR = 0x5a;
+    const MCUCR = 0x55;
+    const PCMSK = 0x35;
+    const int0 = 1 << 6;
+    const pcint = 1 << 5;
+    const config = {
+      PIN: 0x36,
+      DDR: 0x37,
+      PORT: 0x38,
+      externalInterrupts: [
+        null,
+        null,
+        { EICR: MCUCR, EIMSK: GIMSK, EIFR: GIFR, index: 6, iscOffset: 0, interrupt: 1 },
+      ],
+      pinChange: {
+        offset: 0,
+        PCICR: GIMSK,
+        PCIFR: GIFR,
+        PCMSK,
+        PCIE: 5,
+        mask: 0x3f,
+        pinChangeInterrupt: 2,
+      },
+    };
+
+    it('should queue a pending pin change when PCIE is enabled in GIMSK', () => {
+      const cpu = new CPU(new Uint16Array(1024));
+      const port = new AVRIOPort(cpu, config);
+      cpu.writeData(PCMSK, 1 << PB3);
+      port.setPin(PB3, true);
+      expect(cpu.data[GIFR]).toEqual(pcint);
+      expect(cpu.nextInterrupt).toEqual(-1);
+
+      cpu.writeData(GIMSK, pcint);
+      expect(cpu.nextInterrupt).toEqual(2);
+      cpu.writeData(GIMSK, 0);
+      expect(cpu.nextInterrupt).toEqual(-1);
+      expect(cpu.data[GIFR]).toEqual(pcint);
+    });
+
+    it.each([int0, pcint])('should clear only the flag written to GIFR (%i)', (flag) => {
+      const cpu = new CPU(new Uint16Array(1024));
+      const port = new AVRIOPort(cpu, config);
+      cpu.writeData(MCUCR, 3); // INT0 on rising edge
+      cpu.writeData(PCMSK, 1 << 2);
+      cpu.writeData(GIMSK, int0 | pcint);
+      port.setPin(2, true);
+      expect(cpu.data[GIFR]).toEqual(int0 | pcint);
+
+      cpu.writeData(GIFR, flag);
+      expect(cpu.data[GIFR]).toEqual(flag === int0 ? pcint : int0);
+      expect(cpu.nextInterrupt).toEqual(flag === int0 ? 2 : 1);
+    });
+  });
+
   describe('Pin change interrupts (PCINT)', () => {
+    it('should keep PCINT pending across writes to unrelated registers', () => {
+      const cpu = new CPU(new Uint16Array(1024));
+      const port = new AVRIOPort(cpu, portBConfig);
+      new AVRIOPort(cpu, portDConfig);
+      cpu.writeData(PCICR, 1 << PCIE0);
+      cpu.writeData(PCMSK0, 1 << PCINT3);
+      port.setPin(PB3, true);
+      cpu.writeData(PCMSK0, 0);
+      cpu.writeData(EIMSK, 0);
+      cpu.writeData(EIFR, 1 << INT0);
+      expect(cpu.data[PCIFR]).toEqual(1 << PCIE0);
+      expect(cpu.nextInterrupt).toEqual(PC_INT_PCINT0);
+    });
+
     it('should generate a pin change interrupt when PB3 (PCINT3) goes high', () => {
       const cpu = new CPU(new Uint16Array(1024));
       const port = new AVRIOPort(cpu, portBConfig);
