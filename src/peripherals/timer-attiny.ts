@@ -109,7 +109,6 @@ export class ATtinyTimer1 {
   private ocrC = 0;
   private divider = 0;
   private updateDivider = false;
-  private countingUp = true;
 
   private readonly OVF: AVRInterruptConfig = {
     address: this.config.ovfInterrupt,
@@ -148,12 +147,8 @@ export class ATtinyTimer1 {
 
     cpu.writeHooks[TCNT1] = (value: number) => {
       this.tcntNext = value;
-      this.countingUp = true;
       this.tcntUpdated = true;
       cpu.updateClockEvent(this.count, 0);
-      if (this.divider) {
-        this.timerUpdated(this.tcntNext, this.tcntNext);
-      }
     };
 
     cpu.writeHooks[OCR1A] = (value: number) => {
@@ -272,24 +267,20 @@ export class ATtinyTimer1 {
     if (divider && delta >= divider) {
       const counterDelta = Math.floor(delta / divider);
       this.lastCycle += counterDelta * divider;
-      const val = this.tcnt;
       const top = this.TOP;
-      const phasePwm = (this.pwmA || this.pwmB) && !this.ctcMode;
-
-      const newVal = phasePwm
-        ? this.phasePwmCount(val, counterDelta)
-        : (val + counterDelta) % (top + 1);
-      const overflow = val + counterDelta > top;
-
-      if (!this.tcntUpdated) {
-        this.tcnt = newVal;
-        if (!phasePwm) {
-          this.timerUpdated(newVal, val);
+      // PWM counts up even with CTC1 clear. Preserve every output edge when
+      // an instruction spans multiple timer ticks.
+      const step = this.pwmA || this.pwmB ? 1 : counterDelta;
+      for (let i = 0; i < counterDelta; i += step) {
+        const prev = this.tcnt;
+        const overflow = prev + step > top;
+        if (!this.tcntUpdated) {
+          this.tcnt = (prev + step) % (top + 1);
+          this.timerUpdated(prev, step);
         }
-      }
-
-      if (!phasePwm && overflow) {
-        cpu.setInterruptFlag(this.OVF);
+        if (overflow) {
+          cpu.setInterruptFlag(this.OVF);
+        }
       }
     }
 
@@ -315,54 +306,35 @@ export class ATtinyTimer1 {
     }
   };
 
-  private phasePwmCount(value: number, delta: number): number {
-    const top = this.TOP;
-
-    while (delta > 0) {
-      if (this.countingUp) {
-        value++;
-        if (value >= top) {
-          value = top;
-          this.countingUp = false;
-        }
-      } else {
-        value--;
-        if (value <= 0) {
-          value = 0;
-          this.countingUp = true;
-          this.cpu.setInterruptFlag(this.OVF);
-        }
-      }
-
-      if (!this.tcntUpdated) {
-        if (value === this.ocrA) {
-          this.cpu.setInterruptFlag(this.OCFA);
-          this.updateCompPinPwm('A');
-        }
-        if (value === this.ocrB) {
-          this.cpu.setInterruptFlag(this.OCFB);
-          this.updateCompPinPwm('B');
-        }
-      }
-      delta--;
+  private compareMatched(compare: number, prev: number, step: number) {
+    if (step === 1) {
+      return this.tcnt === compare;
     }
-    return value & 0xff;
+    return prev > this.tcnt
+      ? prev < compare || this.tcnt >= compare
+      : prev < compare && this.tcnt >= compare;
   }
 
-  private timerUpdated(value: number, prevValue: number) {
-    const { ocrA, ocrB } = this;
-    const overflow = prevValue > value;
-    if (((prevValue < ocrA || overflow) && value >= ocrA) || (prevValue < ocrA && overflow)) {
+  private timerUpdated(prev: number, step: number) {
+    const matchA = this.compareMatched(this.ocrA, prev, step);
+    const matchB = this.compareMatched(this.ocrB, prev, step);
+    if (matchA) {
       this.cpu.setInterruptFlag(this.OCFA);
       if (this.comA && !this.pwmA) {
         this.updateCompPinNonPwm('A');
       }
     }
-    if (((prevValue < ocrB || overflow) && value >= ocrB) || (prevValue < ocrB && overflow)) {
+    if (matchB) {
       this.cpu.setInterruptFlag(this.OCFB);
       if (this.comB && !this.pwmB) {
         this.updateCompPinNonPwm('B');
       }
+    }
+    if (this.pwmA && this.comA && (this.tcnt === 0 || matchA)) {
+      this.updateCompPin('A');
+    }
+    if (this.pwmB && this.comB && (this.tcnt === 0 || matchB)) {
+      this.updateCompPin('B');
     }
   }
 
@@ -394,36 +366,23 @@ export class ATtinyTimer1 {
     this.cpu.gpioByPort[this.config.compPortB]?.timerOverridePin(pin, mode);
   }
 
-  private updateCompPinPwm(channel: 'A' | 'B') {
+  private updateCompPin(channel: 'A' | 'B') {
     const com = channel === 'A' ? this.comA : this.comB;
     const pin = channel === 'A' ? this.config.compPinA : this.config.compPinB;
-    const invertingMode = com === 3;
-    const isSet = this.countingUp === invertingMode;
-    let mode: PinOverrideMode;
-    switch (com) {
-      case 1:
-        mode = PinOverrideMode.Toggle;
-        break;
-      case 2:
-      case 3:
-        mode = isSet ? PinOverrideMode.Set : PinOverrideMode.Clear;
-        break;
-      default:
-        return;
+    const pwm = channel === 'A' ? this.pwmA : this.pwmB;
+    let mode = com ? PinOverrideMode.Enable : PinOverrideMode.None;
+    if (com && pwm) {
+      // ATtiny25/45/85 tables 12-1 and 12-2: zero and TOP give constant outputs.
+      const compare = channel === 'A' ? this.ocrA : this.ocrB;
+      const active = compare !== 0 && (this.tcnt < compare || compare === this.TOP);
+      const high = com === 3 ? !active : active;
+      mode = high ? PinOverrideMode.Set : PinOverrideMode.Clear;
     }
     this.cpu.gpioByPort[this.config.compPortB]?.timerOverridePin(pin, mode);
   }
 
   private updateCompConfig() {
-    const port = this.cpu.gpioByPort[this.config.compPortB];
-    if (!port) return;
-    port.timerOverridePin(
-      this.config.compPinA,
-      this.comA ? PinOverrideMode.Enable : PinOverrideMode.None,
-    );
-    port.timerOverridePin(
-      this.config.compPinB,
-      this.comB ? PinOverrideMode.Enable : PinOverrideMode.None,
-    );
+    this.updateCompPin('A');
+    this.updateCompPin('B');
   }
 }

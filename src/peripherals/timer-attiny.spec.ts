@@ -14,6 +14,7 @@ const attinyPortB = {
 };
 
 const TCCR1 = attinyTimer1Config.TCCR1;
+const GTCCR = attinyTimer1Config.GTCCR;
 const TCNT1 = attinyTimer1Config.TCNT1;
 const OCR1A = attinyTimer1Config.OCR1A;
 const OCR1B = attinyTimer1Config.OCR1B;
@@ -27,6 +28,10 @@ const OCF1B = attinyTimer1Config.OCF1B;
 const OCIE1A = attinyTimer1Config.OCIE1A;
 
 const CTC1 = 1 << 7;
+const PWM1A = 1 << 6;
+const PWM1B = 1 << 6;
+const PB1 = 1 << 1;
+const PB4 = 1 << 4;
 const CS10 = 1;
 const CS13 = 1 << 3;
 
@@ -149,6 +154,68 @@ describe('ATtiny Timer1', () => {
       cpu.tick();
 
       expect(cpu.data[TIFR] & TOV1).not.toEqual(0);
+    });
+  });
+
+  describe('PWM mode', () => {
+    it.each([0, CTC1])('counts up to OCR1C and drives OC1A with CTC1=%i', (ctc) => {
+      const { cpu } = createTimer();
+      cpu.writeData(attinyPortB.DDR, PB1);
+      cpu.writeData(OCR1C, 3);
+      cpu.writeData(OCR1A, 2);
+      cpu.writeData(TCCR1, ctc | PWM1A | (2 << 4) | CS10);
+
+      const samples = [];
+      for (cpu.cycles = 1; cpu.cycles <= 7; cpu.cycles++) {
+        cpu.tick();
+        samples.push([cpu.readData(TCNT1), cpu.readData(attinyPortB.PIN) & PB1]);
+      }
+      expect(samples).toEqual([
+        [0, PB1],
+        [1, PB1],
+        [2, 0],
+        [3, 0],
+        [0, PB1],
+        [1, PB1],
+        [2, 0],
+      ]);
+      expect(cpu.data[TIFR] & (TOV1 | OCF1A)).toEqual(TOV1 | OCF1A);
+    });
+
+    it('inverts OC1B while OC1A still toggles on non-PWM matches', () => {
+      const { cpu } = createTimer();
+      cpu.writeData(attinyPortB.DDR, PB1 | PB4);
+      cpu.writeData(OCR1C, 3);
+      cpu.writeData(OCR1A, 1);
+      cpu.writeData(OCR1B, 2);
+      cpu.writeData(GTCCR, PWM1B | (3 << 4));
+      cpu.writeData(TCCR1, (1 << 4) | CS10);
+
+      cpu.cycles = 1;
+      cpu.tick();
+      cpu.cycles = 3;
+      cpu.tick();
+      expect(cpu.readData(attinyPortB.PIN)).toEqual(PB1 | PB4);
+      cpu.cycles = 5;
+      cpu.tick();
+      expect(cpu.readData(attinyPortB.PIN)).toEqual(PB1);
+      expect(cpu.data[TIFR] & OCF1B).toEqual(OCF1B);
+    });
+
+    it('keeps OC1A and OC1B constant at zero and full duty', () => {
+      const { cpu } = createTimer();
+      cpu.writeData(attinyPortB.DDR, PB1 | PB4);
+      cpu.writeData(OCR1C, 3);
+      cpu.writeData(OCR1A, 0);
+      cpu.writeData(OCR1B, 3);
+      cpu.writeData(GTCCR, PWM1B | (1 << 4));
+      cpu.writeData(TCCR1, CTC1 | PWM1A | (2 << 4) | CS10);
+
+      for (cpu.cycles = 1; cpu.cycles <= 9; cpu.cycles++) {
+        cpu.tick();
+        expect(cpu.readData(attinyPortB.PIN)).toEqual(PB4);
+      }
+      expect(cpu.data[TIFR] & (OCF1A | OCF1B)).toEqual(OCF1A | OCF1B);
     });
   });
 
