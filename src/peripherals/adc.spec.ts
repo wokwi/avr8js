@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { CPU } from '../cpu/cpu';
 import { asmProgram, TestProgramRunner } from '../utils/test-utils';
-import { adcConfig, ADCMuxInputType, AVRADC } from './adc';
+import { adcConfig, ADCMuxInputType, ADCReference, AVRADC } from './adc';
 
 const R16 = 16;
 const R17 = 17;
@@ -134,5 +134,35 @@ describe('ADC', () => {
     const low = cpu.data[R16];
     const high = cpu.data[R17];
     expect((high << 8) | low).toEqual(0); // We should read 0 since the ADC hasn't been enabled
+  });
+  it('should decode ATtiny85 REFS2 from ADMUX bit 4', () => {
+    const cpu = new CPU(new Uint16Array(0x100));
+    const config = {
+      ...adcConfig,
+      adcReferences: [
+        ADCReference.AVCC,
+        ADCReference.AREF,
+        ADCReference.Internal1V1,
+        ADCReference.Reserved,
+        ADCReference.AVCC,
+        ADCReference.AREF,
+        ADCReference.Internal2V56,
+        ADCReference.Internal2V56,
+      ],
+    };
+
+    const adc = new AVRADC(cpu, config);
+
+    cpu.writeData(config.ADMUX, 0x83);
+    expect(adc.referenceVoltage).toBe(1.1);
+
+    cpu.writeData(config.ADMUX, 0x93);
+    expect(adc.referenceVoltage).toBe(2.56);
+
+    cpu.writeData(config.ADMUX, 0x88);
+    expect(adc.referenceVoltage).toBe(1.1);
+
+    cpu.writeData(config.ADMUX, 0xd3);
+    expect(adc.referenceVoltage).toBe(2.56);
   });
 });

@@ -102,7 +102,7 @@ const ADEN = 0x80;
 const MUX_MASK = 0x1f;
 const ADLAR = 0x20;
 const MUX5 = 0x8;
-const REFS2 = 0x8;
+const REFS2 = 0x10;
 const REFS_MASK = 0x3;
 const REFS_SHIFT = 6;
 
