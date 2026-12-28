@@ -130,7 +130,8 @@ export class AVRUSART {
       cpu.updateInterruptEnable(this.RXC, value);
       cpu.updateInterruptEnable(this.UDRE, value);
       cpu.updateInterruptEnable(this.TXC, value);
-      if (value & UCSRB_RXEN && oldValue & UCSRB_RXEN) {
+      if (!(value & UCSRB_RXEN) && oldValue & UCSRB_RXEN) {
+        this.rxByte = 0;
         cpu.clearInterrupt(this.RXC);
       }
       if (value & UCSRB_TXEN && !(oldValue & UCSRB_TXEN)) {
