@@ -311,6 +311,41 @@ describe('USART', () => {
   });
 
   describe('Integration tests', () => {
+    it('should still request a transmit interrupt after a second USART setup (#158)', () => {
+      const cpu = new CPU(new Uint16Array(1024));
+      new AVRUSART(cpu, usart0Config, FREQ_16MHZ);
+      for (let i = 0; i < 2; i++) {
+        cpu.writeData(UCSR0A, U2X0);
+        cpu.writeData(UCSR0B, TXEN);
+      }
+
+      cpu.writeData(UCSR0B, TXEN | UDRIE);
+      cpu.data[SREG] = 0x80;
+      cpu.tick();
+      expect(cpu.pc).toEqual(PC_INT_UDRE);
+    });
+
+    it('should preserve status on a UCSR0A write and only clear TXC when written as one', () => {
+      const cpu = new CPU(new Uint16Array(1024));
+      const usart = new AVRUSART(cpu, usart0Config, FREQ_16MHZ);
+      cpu.writeData(UCSR0B, TXEN | RXEN | TXCIE);
+      cpu.writeData(UDR0, 0x61);
+      usart.writeByte(0x42, true);
+      cpu.cycles = 1000;
+      cpu.tick();
+      expect(cpu.readData(UCSR0A)).toEqual(RXC | TXC | UDRE);
+
+      cpu.writeData(UCSR0A, U2X0);
+      expect(cpu.readData(UCSR0A)).toEqual(RXC | TXC | UDRE | U2X0);
+      cpu.writeData(UCSR0A, TXC);
+      expect(cpu.readData(UCSR0A)).toEqual(RXC | UDRE);
+      cpu.data[SREG] = 0x80;
+      cpu.tick();
+      expect(cpu.pc).toEqual(0);
+      expect(cpu.readData(UDR0)).toEqual(0x42);
+      expect(cpu.readData(UCSR0A)).toEqual(UDRE);
+    });
+
     it('should set the TXC bit after ~1.04mS when baud rate set to 9600', () => {
       const cpu = new CPU(new Uint16Array(1024));
       new AVRUSART(cpu, usart0Config, FREQ_16MHZ);

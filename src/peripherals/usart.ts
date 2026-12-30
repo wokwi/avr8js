@@ -52,6 +52,7 @@ const UCSRA_UPE = 0x4; // USART Parity Error
 const UCSRA_U2X = 0x2; // Double the USART Transmission Speed
 const UCSRA_MPCM = 0x1; // Multi-processor Communication Mode
 const UCSRA_CFG_MASK = UCSRA_U2X;
+const UCSRA_WRITE_MASK = UCSRA_MPCM | UCSRA_U2X;
 const UCSRB_RXCIE = 0x80; // RX Complete Interrupt Enable
 const UCSRB_TXCIE = 0x40; // TX Complete Interrupt Enable
 const UCSRB_UDRIE = 0x20; // USART Data Register Empty Interrupt Enable
@@ -119,7 +120,7 @@ export class AVRUSART {
   ) {
     this.reset();
     this.cpu.writeHooks[config.UCSRA] = (value, oldValue) => {
-      cpu.data[config.UCSRA] = value & (UCSRA_MPCM | UCSRA_U2X);
+      cpu.data[config.UCSRA] = (oldValue & ~UCSRA_WRITE_MASK) | (value & UCSRA_WRITE_MASK);
       cpu.clearInterruptByFlag(this.TXC, value);
       if ((value & UCSRA_CFG_MASK) !== (oldValue & UCSRA_CFG_MASK)) {
         this.onConfigurationChange?.();
