@@ -29,6 +29,28 @@ Pre-Compiled machine code --> AVR8js <--> Glue code <--> external hardware funct
 ```
 You may be interested in exploring the [wokwi-elements](https://github.com/wokwi/wokwi-elements) collection of web-components for visual representations of many common hardware components. (Note: these are visual only elements- you will need to add the appropriate functional simulation and glue code.)
 
+### Running the CPU and its peripherals
+
+Once the firmware is loaded and the peripherals are attached, run the CPU in
+batches, as in the [demo runner](demo/src/execute.ts):
+
+```js
+import { avrInstruction } from 'avr8js';
+
+function runCycles(cpu, cycles) {
+  const target = cpu.cycles + cycles;
+  while (cpu.cycles < target) {
+    avrInstruction(cpu);
+    cpu.tick();
+  }
+}
+```
+
+`avrInstruction(cpu)` executes one instruction and advances the cycle count.
+Call `cpu.tick()` after each instruction to service scheduled peripheral events
+and pending interrupts. If you omit it, the firmware can keep executing while
+a timer overflow flag it is waiting for never gets set.
+
 ### Walkthrough Video Tutorial
 
 A step-by-step video tutorial showing how to build a simple Arduino simulator using AVR8js and React:
